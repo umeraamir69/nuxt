@@ -186,6 +186,8 @@ export interface NuxtSSRContext extends SSRContext {
   ['~lazyHydratedModules']?: Set<string>
   /** @internal */
   ['~neverHydratedModules']?: Set<string>
+  /** Per-request CSP nonce generated for an uncached SSR render. @internal */
+  ['~cspNonce']?: string
 }
 
 export interface NuxtIslandSlotResponse {

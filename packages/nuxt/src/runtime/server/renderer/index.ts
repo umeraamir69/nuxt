@@ -29,9 +29,10 @@ import { getPrerenderedErrorPage, isPrerenderedErrorPage, renderErrorResponse } 
 import { isRenderLoop, isRenderingError, runInErrorRender, runInRender } from './render-context'
 import { normalizeChunks, renderAppTeleports, renderDevBadge, renderHTMLDocument, renderHTMLDocumentChunks, stampDevBadgeNonce } from './document'
 import { extractCspNonce } from './csp-nonce'
+import { attachSriToLinkHeader, createCspRenderState, finalizeCspBuffered } from './csp'
 import { inlinesStyles, isDevInlineStyle, pushEntryImportMap, pushEntryScripts, pushNoScriptsHints, pushPayloadPreload, pushPayloadScript, renderDeferredPrefetchHints } from './head'
 import { renderStreamedResponse } from './stream'
-import { NUXT_DEFER_PREFETCH_HINTS, NUXT_EARLY_404, NUXT_EARLY_HINTS, NUXT_INLINE_ERROR_RENDERING, NUXT_INLINE_STYLES, NUXT_NO_SCRIPTS, NUXT_NO_SCRIPTS_PROD, NUXT_PAYLOAD_INLINE, NUXT_PRERENDER_NO_SSR_ROUTES, NUXT_SPA_PAGE_MATCHER, NUXT_SSR_STREAMING, NUXT_SSR_STREAMING_BOT_RE, PARSE_ERROR_DATA, appComponentHead, componentIslands, componentIslandsActive, renderSSRHeadOptions, tracingChannelNuxt } from 'nuxt/internal/renderer-config'
+import { NUXT_CSP, NUXT_CSP_SRI, NUXT_DEFER_PREFETCH_HINTS, NUXT_EARLY_404, NUXT_EARLY_HINTS, NUXT_INLINE_ERROR_RENDERING, NUXT_INLINE_STYLES, NUXT_NO_SCRIPTS, NUXT_NO_SCRIPTS_PROD, NUXT_PAYLOAD_INLINE, NUXT_PRERENDER_NO_SSR_ROUTES, NUXT_SPA_PAGE_MATCHER, NUXT_SSR_STREAMING, NUXT_SSR_STREAMING_BOT_RE, PARSE_ERROR_DATA, appComponentHead, componentIslands, componentIslandsActive, renderSSRHeadOptions, tracingChannelNuxt } from 'nuxt/internal/renderer-config'
 import entryIds from 'nuxt/internal/entry-ids'
 import { entryFileName } from 'nuxt/internal/entry-chunk'
 
@@ -173,10 +174,16 @@ async function renderRoute (instance: NuxtRendererInstance, event: RendererEvent
     await refreshDevClientCss(event, rendererContext)
   }
 
+  const cspState = NUXT_CSP && !isRenderingPayload
+    ? createCspRenderState(event, ssrContext, routeOptions, runtime.buildAssetsURL)
+    : undefined
+
   if (NUXT_EARLY_HINTS && !isRenderingPayload && !import.meta.prerender) {
     const { link } = renderResourceHeaders({}, rendererContext, { scripts: !NO_SCRIPTS, prefetch: !DEFER_PREFETCH })
     if (link) {
-      runtime.writeEarlyHints?.(event, { link })
+      runtime.writeEarlyHints?.(event, {
+        link: NUXT_CSP_SRI && cspState ? attachSriToLinkHeader(link, runtime.buildAssetsURL('')) : link,
+      })
     }
   }
 
@@ -194,6 +201,8 @@ async function renderRoute (instance: NuxtRendererInstance, event: RendererEvent
     && !ssrError
     && !isRenderingPayload
     && !import.meta.prerender
+    // Hash-based CSP must compute all tag hashes before sending response headers.
+    && !(NUXT_CSP && cspState?.needsHashes)
     // Island teleports relocate client-side; without scripts there is no
     // relocation, so island apps must fall back to buffered rendering.
     && !(NUXT_NO_SCRIPTS && componentIslandsActive)
@@ -213,7 +222,7 @@ async function renderRoute (instance: NuxtRendererInstance, event: RendererEvent
   if (renderRouteResult instanceof Promise) { await renderRouteResult }
 
   if (NUXT_SSR_STREAMING && canStream && renderRouteContext.prefersStream) {
-    const stream = { instance, event, ssrContext, renderer, noScripts: NO_SCRIPTS, ssrError, payloadExtraction, payloadInline, payloadURL }
+    const stream = { instance, event, ssrContext, renderer, noScripts: NO_SCRIPTS, ssrError, payloadExtraction, payloadInline, payloadURL, cspState }
     return tracingChannelNuxt
       ? traceAsync('nuxt.render', { event: hookEvent, ssrContext, streaming: true }, () => renderStreamedResponse(stream))
       : renderStreamedResponse(stream)
@@ -386,11 +395,12 @@ async function renderRoute (instance: NuxtRendererInstance, event: RendererEvent
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   const { headTags, bodyTags, bodyTagsOpen, htmlAttrs, bodyAttrs } = renderSSRHead(ssrContext.head, renderSSRHeadOptions)
 
-  const headNonce = import.meta.dev ? extractCspNonce(headTags) : undefined
+  const finalHeadTags = NUXT_CSP && cspState ? await finalizeCspBuffered(cspState, event, headTags) : headTags
+  const headNonce = import.meta.dev ? ((NUXT_CSP ? cspState?.nonce : undefined) ?? extractCspNonce(finalHeadTags)) : undefined
   const devBadge = import.meta.dev ? await renderDevBadge(runtime, event, NO_SCRIPTS, headNonce) : undefined
   const htmlContext: NuxtRenderHTMLContext = {
     htmlAttrs: htmlAttrs ? [htmlAttrs] : [],
-    head: normalizeChunks([headTags, renderDeferredPrefetchHints(deferredHints), devBadge]),
+    head: normalizeChunks([finalHeadTags, renderDeferredPrefetchHints(deferredHints), devBadge]),
     bodyAttrs: bodyAttrs ? [bodyAttrs] : [],
     bodyPrepend: normalizeChunks([bodyTagsOpen, ssrContext.teleports?.body]),
     body: [
