@@ -6,6 +6,7 @@ import type { Nuxt, NuxtPlugin } from 'nuxt/schema'
 
 import { BUILTIN_COMPONENT_META, getBuiltinComponentMeta } from '../components/builtin-metadata.ts'
 import type { BuiltinComponentName } from '../components/builtin-metadata.ts'
+import { setupCsp } from '../csp/setup.ts'
 import { setupChromeDevtools } from './chrome-devtools.ts'
 
 type BuiltinComponent = [name: string, file: string, options?: Partial<AddComponentOptions>]
@@ -153,6 +154,8 @@ export function addBuiltinsAfterModules (nuxt: Nuxt) {
   if (nuxt.options.dev && experimental.chromeDevtoolsProjectSettings) {
     setupChromeDevtools(nuxt)
   }
+
+  setupCsp(nuxt)
 }
 
 /**
