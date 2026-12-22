@@ -1050,7 +1050,7 @@ describe('buildCache with `@nuxt/vite-server`', { concurrent: false, timeout: 12
     await rm(tmpDir, { recursive: true, force: true })
   })
 
-  async function buildOnce ({ greeting = 'hello', marker = 'marker-1', ssr = true } = {}) {
+  async function buildOnce ({ greeting = 'hello', marker = 'marker-1', ssr = true, csp = false } = {}) {
     const built: string[] = []
     const nuxt = await loadNuxt({
       cwd: rootDir,
@@ -1058,6 +1058,7 @@ describe('buildCache with `@nuxt/vite-server`', { concurrent: false, timeout: 12
         experimental: { buildCache: true },
         dev: false,
         ssr,
+        csp,
         workspaceDir: tmpDir,
         server: { builder: 'vite' },
         runtimeConfig: { public: { greeting } },
@@ -1096,6 +1097,18 @@ describe('buildCache with `@nuxt/vite-server`', { concurrent: false, timeout: 12
     await buildOnce({ ssr: false })
     expect((await buildOnce({ ssr: false, greeting: 'changed' })).built).toContain('client')
     expect(await readFile(join(outputDir, 'public/index.html'), 'utf-8')).toContain('changed')
+  })
+
+  it('should rebuild the client when a public script that may have an SRI digest changes', async () => {
+    await mkdir(join(rootDir, 'public'))
+    await writeFile(join(rootDir, 'public/vendor.js'), 'window.vendor = 1')
+    await buildOnce({ ssr: false, csp: true })
+
+    await writeFile(join(rootDir, 'public/robots.txt'), 'User-agent: *')
+    expect((await buildOnce({ ssr: false, csp: true })).built).not.toContain('client')
+
+    await writeFile(join(rootDir, 'public/vendor.js'), 'window.vendor = 2')
+    expect((await buildOnce({ ssr: false, csp: true })).built).toContain('client')
   })
 })
 
